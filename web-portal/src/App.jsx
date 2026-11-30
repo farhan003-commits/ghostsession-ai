@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE =
+  window.location.port === "5173" ? "http://127.0.0.1:8000" : window.location.origin;
 
 function randomPortalId() {
   const bytes = new Uint8Array(8);
@@ -97,7 +98,7 @@ export default function App() {
         if (!res.ok) {
           setSession(null);
           setIframeReady(false);
-          setLockReason("Session paused, teleported to another PC, or permanently destroyed from mobile.");
+          setLockReason("Session paused, moved to another PC, or permanently wiped from your phone.");
           setView("LOCKED");
         }
       } catch {
@@ -113,6 +114,7 @@ export default function App() {
   const qrPayload = qrData
     ? JSON.stringify({
         v: 2,
+        api: API_BASE,
         nonce: qrData.nonce,
         server_pub_b64: qrData.server_pub_b64,
       })
@@ -120,7 +122,6 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-      {/* Visible Active Session Bar (Non-Stealth Policy) */}
       <header
         style={{
           height: 54,
@@ -134,9 +135,9 @@ export default function App() {
         }}
       >
         <div style={{ fontWeight: 700, fontSize: 17, color: "#38bdf8" }}>
-          GhostSession AI{" "}
+          GhostSession{" "}
           <span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 400 }}>
-            Zero-Install Cloud Sandbox
+            Private Cloud Workspace
           </span>
         </div>
 
@@ -159,7 +160,7 @@ export default function App() {
           )}
           <div style={{ fontSize: 13, color: view === "ACTIVE" ? "#4ade80" : "#facc15" }}>
             {view === "ACTIVE"
-              ? `ACTIVE • ${session?.session_id} • RAM-Only`
+              ? `ACTIVE • ${session?.session_id} • Zero-Disk`
               : view === "LOCKED"
               ? "LOCKED • Waiting for Mobile Resume"
               : `READY • Portal ID: ${portalId}`}
@@ -180,9 +181,9 @@ export default function App() {
                 color: "#38bdf8",
               }}
             >
-              <h3>Connecting to Hardened Ephemeral Browser...</h3>
+              <h3>Connecting to Private Cloud Browser...</h3>
               <p style={{ color: "#94a3b8", fontSize: 13 }}>
-                RAM-only container active (0 bytes written to host disk)
+                RAM-only container active (zero files written to this PC)
               </p>
             </div>
           ) : (
@@ -214,7 +215,7 @@ export default function App() {
                 boxShadow: "0 10px 30px rgba(0,0,0,0.4)",
               }}
             >
-              <h2 style={{ marginTop: 0, marginBottom: 8 }}>Scan to Launch Ephemeral Workspace</h2>
+              <h2 style={{ marginTop: 0, marginBottom: 8 }}>Scan to Start Safe Session</h2>
               <p style={{ color: "#94a3b8", fontSize: 14, marginBottom: 24 }}>
                 Zero files, cookies, or passwords touch this PC. Scan with the GhostSession Android app.
               </p>
@@ -226,7 +227,7 @@ export default function App() {
                   <QRCodeSVG value={qrPayload} size={220} level="M" />
                 </div>
               ) : (
-                <p>Generating X25519 QR challenge...</p>
+                <p>Generating secure QR code...</p>
               )}
 
               <div style={{ marginTop: 18, fontSize: 14, color: secondsLeft <= 10 ? "#f87171" : "#38bdf8" }}>
@@ -249,7 +250,7 @@ export default function App() {
               <h2 style={{ color: "#f87171", marginTop: 0 }}>Session Locked</h2>
               <p style={{ color: "#cbd5e1", fontSize: 14 }}>{lockReason}</p>
               <p style={{ color: "#94a3b8", fontSize: 12, marginTop: 8 }}>
-                Tap <b>Resume Session</b> on your phone to unlock this PC immediately, or start a new session below.
+                Tap <b>Resume</b> on your phone to unlock this PC immediately, or generate a new QR below.
               </p>
               <button
                 onClick={() => setView("QR")}

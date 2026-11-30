@@ -287,3 +287,11 @@ def session_heartbeat(req: HeartbeatRequest):
         alive=True,
         status=session.status,
     )
+
+
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+_portal_dist = Path(__file__).resolve().parents[2] / "web-portal" / "dist"
+if _portal_dist.exists():
+    app.mount("/", StaticFiles(directory=str(_portal_dist), html=True), name="web-portal")

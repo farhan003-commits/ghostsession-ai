@@ -20,12 +20,14 @@ class ManagedSession {
     required this.label,
     required this.startedAt,
     required this.status,
+    required this.apiBaseUrl,
   });
 
   final String sessionId;
   String label;
   final DateTime startedAt;
   String status; // ACTIVE | PAUSED | ENDED
+  String apiBaseUrl;
 }
 
 Future<String> _hashSecret(String raw) async {
@@ -212,7 +214,6 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
     final justUnlocked = _lastUnlockedAt != null &&
         DateTime.now().difference(_lastUnlockedAt!).inMilliseconds < 1200;
 
-    // Lock immediately on half-close (inactive), minimize (hidden), or background (paused)
     if ((state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) &&
@@ -291,7 +292,6 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
     }
   }
 
-  /// Used ONLY for critical actions (Resume, Move PC, Wipe & Close) when a lock is configured.
   Future<bool> _verifyForCriticalAction(String reason) async {
     if (_lockType == AppLockType.none) return true;
 
@@ -303,7 +303,6 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
         return ok;
       }
 
-      // Custom PIN or Password modal
       final ctrl = TextEditingController();
       String? err;
       final ok = await showDialog<bool>(
@@ -626,11 +625,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
   }
 
-  String _extractNonce(String raw) {
+  /// Extracts QR nonce and safely auto-detects HTTPS server URL embedded in the QR.
+  Map<String, String> _parseQr(String raw) {
     final map = jsonDecode(raw) as Map<String, dynamic>;
     final nonce = map['nonce'] as String?;
     if (nonce == null || nonce.isEmpty) throw Exception('Invalid QR code.');
-    return nonce;
+
+    String apiUrl = _urlCtrl.text.trim();
+    final qrApi = (map['api'] as String?)?.trim();
+    if (qrApi != null && qrApi.isNotEmpty) {
+      final isSecurePublic = qrApi.startsWith('https://');
+      final isLocalDev = qrApi.startsWith('http://127.0.0.1') || qrApi.startsWith('http://10.0.2.2');
+      if (!isSecurePublic && !isLocalDev) {
+        throw Exception('Blocked insecure server URL in QR code.');
+      }
+      apiUrl = qrApi.endsWith('/') ? qrApi.substring(0, qrApi.length - 1) : qrApi;
+      _urlCtrl.text = apiUrl;
+    }
+
+    return {'nonce': nonce, 'api': apiUrl};
   }
 
   Future<void> _startNewSession() async {
@@ -639,9 +652,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
     setState(() => _busy = true);
     try {
-      _api.baseUrl = _urlCtrl.text.trim();
-      final nonce = _extractNonce(raw);
-      final res = await _api.pairWithQr(nonce);
+      final parsed = _parseQr(raw);
+      _api.baseUrl = parsed['api']!;
+      final res = await _api.pairWithQr(parsed['nonce']!);
       _pcCounter += 1;
       setState(() {
         _sessions.insert(
@@ -651,6 +664,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             label: 'Shared PC #$_pcCounter',
             startedAt: DateTime.now(),
             status: 'ACTIVE',
+            apiBaseUrl: parsed['api']!,
           ),
         );
         _sessionFilter = 0;
@@ -694,7 +708,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
     setState(() => _busy = true);
     try {
-      _api.baseUrl = _urlCtrl.text.trim();
+      _api.baseUrl = s.apiBaseUrl;
       final res = await _api.sendSignedCommand(sessionId: s.sessionId, action: action);
       final st = res['status'] as String;
       setState(() {
@@ -719,12 +733,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
     setState(() => _busy = true);
     try {
-      _api.baseUrl = _urlCtrl.text.trim();
-      final targetNonce = _extractNonce(raw);
-      await _api.teleportSession(sessionId: s.sessionId, targetQrNonce: targetNonce);
+      final parsed = _parseQr(raw);
+      _api.baseUrl = parsed['api']!;
+      await _api.teleportSession(sessionId: s.sessionId, targetQrNonce: parsed['nonce']!);
       _pcCounter += 1;
       setState(() {
         s.status = 'ACTIVE';
+        s.apiBaseUrl = parsed['api']!;
         s.label = 'Shared PC #$_pcCounter (Moved)';
         _sessionFilter = 0;
       });
@@ -1094,7 +1109,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // 3-Way Theme Card: System | Light | Dark
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
@@ -1127,8 +1141,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ),
         ),
         const SizedBox(height: 14),
-
-        // User-Selectable App Lock Options (Off | Custom PIN | Custom Password | Biometrics if supported)
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Column(
@@ -1191,8 +1203,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ),
         ),
         const SizedBox(height: 14),
-
-        // Privacy Summary Card
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: const Column(
@@ -1212,21 +1222,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ),
         ),
         const SizedBox(height: 14),
-
-        // Hidden Developer Connection
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: ExpansionTile(
             leading: const Icon(Icons.tune_rounded),
             title: const Text('Advanced Connection'),
-            subtitle: const Text('For local testing only'),
+            subtitle: const Text('Auto-detected from QR code'),
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: TextField(
                   controller: _urlCtrl,
                   decoration: InputDecoration(
-                    labelText: 'Server URL',
+                    labelText: 'Last Connected Server URL',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
