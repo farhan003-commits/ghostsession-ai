@@ -20,6 +20,8 @@ export default function App() {
   const [iframeKey, setIframeKey] = useState(0);
   const [lockReason, setLockReason] = useState("");
   const [error, setError] = useState("");
+  const [droppedText, setDroppedText] = useState("");
+  const [copiedDrop, setCopiedDrop] = useState(false);
   const pollRef = useRef(null);
   const hbRef = useRef(null);
 
@@ -82,6 +84,28 @@ export default function App() {
     return () => clearInterval(pollRef.current);
   }, [view, portalId]);
 
+  // Instant Auto-Pause when user closes tab/browser
+  useEffect(() => {
+    if (view !== "ACTIVE" || !session) return;
+    let sent = false;
+    const notifyClose = () => {
+      if (sent) return;
+      sent = true;
+      const payload = JSON.stringify({
+        session_id: session.session_id,
+        viewer_token: session.viewer_token,
+      });
+      const blob = new Blob([payload], { type: "application/json" });
+      navigator.sendBeacon(`${API_BASE}/api/v1/sessions/tab-closed`, blob);
+    };
+    window.addEventListener("pagehide", notifyClose);
+    window.addEventListener("beforeunload", notifyClose);
+    return () => {
+      window.removeEventListener("pagehide", notifyClose);
+      window.removeEventListener("beforeunload", notifyClose);
+    };
+  }, [view, session]);
+
   // 3-second Fail-Safe Heartbeat while ACTIVE
   useEffect(() => {
     if (view !== "ACTIVE" || !session) return;
@@ -99,7 +123,14 @@ export default function App() {
           setSession(null);
           setIframeReady(false);
           setLockReason("Session paused, moved to another PC, or permanently wiped from your phone.");
+          setDroppedText("");
           setView("LOCKED");
+        } else {
+          const hbData = await res.json();
+          if (hbData && hbData.dropped_text) {
+            setDroppedText(hbData.dropped_text);
+            setCopiedDrop(false);
+          }
         }
       } catch {
         setSession(null);
@@ -168,6 +199,67 @@ export default function App() {
         </div>
       </header>
 
+            {view === "ACTIVE" && droppedText && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "10px 18px",
+            background: "#0f172a",
+            borderBottom: "1px solid #38bdf8",
+            color: "#f8fafc",
+            fontSize: 13,
+          }}
+        >
+          <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+            <strong style={{ color: "#38bdf8", marginRight: 8 }}>From Phone:</strong>
+            <span>{droppedText}</span>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+            <button
+              onClick={() => {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(droppedText).catch(() => {});
+                } else {
+                  const ta = document.createElement("textarea");
+                  ta.value = droppedText;
+                  document.body.appendChild(ta);
+                  ta.select();
+                  document.execCommand("copy");
+                  document.body.removeChild(ta);
+                }
+                setCopiedDrop(true);
+              }}
+              style={{
+                background: copiedDrop ? "#22c55e" : "#0284c7",
+                color: "#fff",
+                border: "none",
+                borderRadius: 8,
+                padding: "6px 12px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {copiedDrop ? "Copied!" : "Copy"}
+            </button>
+            <button
+              onClick={() => setDroppedText("")}
+              style={{
+                background: "transparent",
+                color: "#94a3b8",
+                border: "1px solid #334155",
+                borderRadius: 8,
+                padding: "6px 10px",
+                cursor: "pointer",
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       {view === "ACTIVE" && session?.stream_url ? (
         <main style={{ flex: 1, position: "relative", background: "#020617" }}>
           {!iframeReady ? (
@@ -189,7 +281,7 @@ export default function App() {
           ) : (
             <iframe
               key={iframeKey}
-              src={session.stream_url}
+              src={session.stream_url.replace("127.0.0.1", window.location.hostname)}
               title="GhostSession Isolated Workspace"
               allow="clipboard-read; clipboard-write"
               style={{

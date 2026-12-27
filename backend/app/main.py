@@ -1,3 +1,4 @@
+from pydantic import BaseModel, Field
 import json
 import os
 import secrets
@@ -282,12 +283,63 @@ def session_heartbeat(req: HeartbeatRequest):
     if not alive:
         raise HTTPException(status_code=401, detail="Viewing token expired or revoked.")
 
+    dropped = guard.client.getdel(f"drop:{req.session_id}")
+
     return HeartbeatResponse(
         session_id=req.session_id,
         alive=True,
         status=session.status,
+
+        dropped_text=dropped,
     )
 
+
+
+
+
+class QuickDropRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+
+@app.post("/api/v1/sessions/{session_id}/drop")
+def session_quick_drop(session_id: str, req: QuickDropRequest):
+    session = sessions.get(session_id)
+    if not session or session.status != "ACTIVE":
+        raise HTTPException(status_code=400, detail="Session is not active.")
+    guard.client.setex(f"drop:{session_id}", 60, req.text.strip())
+    return {"ok": True}
+
+@app.post("/api/v1/sessions/tab-closed")
+def session_tab_closed(req: HeartbeatRequest):
+    session = sessions.get(req.session_id)
+    if not session or session.status != "ACTIVE":
+        return {"status": "IGNORED"}
+    current = guard.client.get(f"viewer:{req.session_id}")
+    if not current or not secrets.compare_digest(current, req.viewer_token):
+        return {"status": "IGNORED"}
+    guard.revoke_viewer(req.session_id)
+    session.status = "PAUSED"
+    cid = getattr(session, "container_id", None)
+    if cid:
+        try:
+            mgr.pause_sandbox(cid)
+        except Exception:
+            pass
+    return {"status": "PAUSED"}
+
+@app.get("/api/v1/sessions/{session_id}/status")
+def session_status(session_id: str):
+    session = sessions.get(session_id)
+    if not session:
+        return {"session_id": session_id, "status": "DESTROYED"}
+    if session.status == "ACTIVE" and not guard.client.exists(f"viewer:{session_id}"):
+        session.status = "PAUSED"
+        cid = getattr(session, "container_id", None)
+        if cid:
+            try:
+                mgr.pause_sandbox(cid)
+            except Exception:
+                pass
+    return {"session_id": session_id, "status": session.status}
 
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles

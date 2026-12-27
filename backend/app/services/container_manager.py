@@ -1,3 +1,12 @@
+import socket
+
+def _pick_lan_port():
+    for port in (3010, 3011, 3012):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    return None
+
 from dataclasses import dataclass
 
 import docker
@@ -28,7 +37,7 @@ class ContainerSandboxManager:
             detach=True,
             auto_remove=False,
             # Bind KasmVNC strictly to localhost on a random ephemeral port
-            ports={"3000/tcp": ("127.0.0.1", None)},
+            ports={"3000/tcp": ("0.0.0.0", _pick_lan_port())},
             environment={
                 "PUID": "1000",
                 "PGID": "1000",

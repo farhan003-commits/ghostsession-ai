@@ -78,3 +78,4 @@ class HeartbeatResponse(StrictModel):
     session_id: str
     alive: bool
     status: str
+    dropped_text: str | None = None

@@ -40,7 +40,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         elif not (self.settings.app_env == "development" and path in ("/docs", "/redoc", "/openapi.json")):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data:; frame-src 'self' http://127.0.0.1:* https:; frame-ancestors 'none'"
+                "img-src 'self' data:; frame-src 'self' http: https:'self' http://127.0.0.1:* http://192.168.*:* http://10.*:* https:; frame-ancestors 'none'"
             )
 
         if self.settings.app_env == "production":
